@@ -1903,14 +1903,23 @@
     });
 
     if(idx >= 0){
-      historico[idx] = Object.assign({},historico[idx],registro);
+      // Sincronizações parciais não podem apagar horários reais já salvos.
+      const anterior = historico[idx] || {};
+      const mesclado = Object.assign({},anterior,registro);
+      Object.keys(registro).forEach(function(chave){
+        if((registro[chave] === null || registro[chave] === undefined || registro[chave] === '') &&
+           anterior[chave] !== null && anterior[chave] !== undefined && anterior[chave] !== ''){
+          mesclado[chave] = anterior[chave];
+        }
+      });
+      historico[idx] = mesclado;
       const atualizado = historico.splice(idx,1)[0];
       historico.unshift(atualizado);
     } else {
       historico.unshift(registro);
     }
 
-    historico = historico.slice(0,60);
+    // Não truncar o histórico automaticamente: registros antigos devem permanecer disponíveis.
     localStorage.setItem('historicoAlmoco',JSON.stringify(historico));
     mostrarHistorico();
     atualizarEstatisticas();
