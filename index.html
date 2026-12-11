@@ -1027,7 +1027,7 @@
 </div>
 
 <script>
-  const INTERVALO_PADRAO_MINUTOS = 72;
+  const INTERVALO_PADRAO_MINUTOS = 96;
   let ultimoRetornoHora = null;
   let ultimoRetornoMinuto = null;
   let notifyEnabled = true;
@@ -1040,16 +1040,8 @@
   function pad(n){ return String(n).padStart(2,'0'); }
 
   function getLunchIntervalMinutes(){
-    const raw = localStorage.getItem('seniorScheduleBreak');
-    if(raw){
-      const match = String(raw).trim().match(/^(\d{1,2}):([0-5]\d)$/);
-      if(match){
-        const hours = Number(match[1]);
-        const minutes = Number(match[2]);
-        const total = hours * 60 + minutes;
-        if(total > 0) return total;
-      }
-    }
+    // Regra definida para o aplicativo: o almoço dura 1h36.
+    // O intervalo exibido na escala Senior não deve sobrescrever este cálculo.
     return INTERVALO_PADRAO_MINUTOS;
   }
 
@@ -1065,7 +1057,7 @@
   function refreshIntervalUI(){
     const minutes = getLunchIntervalMinutes();
     const formatted = formatIntervalDuration(minutes);
-    const source = localStorage.getItem('seniorScheduleBreak') ? 'Escala Senior' : 'Padrão';
+    const source = 'Configurado no aplicativo';
 
     const metric = document.getElementById('lunchDurationValue');
     const stat = document.getElementById('statInterval');
@@ -1076,9 +1068,7 @@
     if(stat) stat.textContent = formatted;
     if(pill) pill.textContent = formatted;
     if(pageSub) pageSub.textContent =
-      source === 'Escala Senior'
-        ? 'Intervalo da sua escala • ' + formatted
-        : 'Intervalo padrão • ' + formatted;
+      source + ' • ' + formatted;
   }
 
   function setClockRingProgress(percent){
@@ -2861,7 +2851,7 @@
       return true;
     });
 
-    // A Senior também mostra 08:00-18:00 e 1:12 na mesma tela.
+    // A Senior também pode mostrar 08:00-18:00 e 1:12 na mesma tela.
     // Quando vierem mais de 4 horários, remove os valores da escala que não são batidas.
     if(cleaned.length > 4){
       cleaned = cleaned.filter(function(item){
