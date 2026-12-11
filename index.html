@@ -1771,8 +1771,16 @@
 
   let historyFilter = 'month';
 
+  function normalizeHistoryDate(value){
+    const text = String(value || '').trim();
+    const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if(iso) return iso[3] + '/' + iso[2] + '/' + iso[1];
+    return text;
+  }
+
   function parseHistoryDate(value){
-    const m = String(value || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    const text = normalizeHistoryDate(value);
+    const m = text.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
     if(!m) return null;
     const d = new Date(Number(m[3]),Number(m[2])-1,Number(m[1]),12,0,0,0);
     return Number.isNaN(d.getTime()) ? null : d;
@@ -1873,7 +1881,7 @@
     item = item || {};
     const schedule = getExpectedSchedule();
     return {
-      data:item.data || '',
+      data:normalizeHistoryDate(item.data || ''),
       entrada:item.entrada || null,
       saidaAlmoco:item.saidaAlmoco || item.saida || null,
       saida:item.saidaAlmoco || item.saida || null,
@@ -1886,10 +1894,50 @@
     };
   }
 
+  function readHistoryRecords(){
+    try{
+      const raw = localStorage.getItem('historicoAlmoco');
+      if(raw !== null){
+        const parsed = JSON.parse(raw);
+        if(Array.isArray(parsed)) return parsed;
+      }
+    }catch(_){}
+    try{
+      const backup = JSON.parse(localStorage.getItem('historicoAlmocoBackup') || 'null');
+      if(Array.isArray(backup)){
+        try{ localStorage.setItem('historicoAlmoco',JSON.stringify(backup)); }catch(_){}
+        return backup;
+      }
+    }catch(_){}
+    return [];
+  }
+
+  function writeHistoryRecords(records){
+    const serialized = JSON.stringify(Array.isArray(records) ? records : []);
+    try{
+      const currentRaw = localStorage.getItem('historicoAlmoco');
+      if(currentRaw !== null){
+        try{
+          if(Array.isArray(JSON.parse(currentRaw))){
+            localStorage.setItem('historicoAlmocoBackup',currentRaw);
+          }
+        }catch(_){}
+      }
+      localStorage.setItem('historicoAlmoco',serialized);
+      if(localStorage.getItem('historicoAlmoco') !== serialized){
+        throw new Error('A gravação do histórico não foi confirmada.');
+      }
+      return true;
+    }catch(error){
+      console.warn('[Histórico] Falha ao persistir registros:',error);
+      return false;
+    }
+  }
+
   function salvarHistorico(saida,retorno,dataRegistro,origem){
     if(!saida || !retorno) return;
-    let historico = JSON.parse(localStorage.getItem('historicoAlmoco') || '[]');
-    const dataFinal = dataRegistro || new Date().toLocaleDateString('pt-BR');
+    let historico = readHistoryRecords();
+    const dataFinal = normalizeHistoryDate(dataRegistro || new Date().toLocaleDateString('pt-BR'));
     const registro = {
       data:dataFinal,
       saida:saida,
@@ -1919,16 +1967,19 @@
       historico.unshift(registro);
     }
 
-    // Não truncar o histórico automaticamente: registros antigos devem permanecer disponíveis.
-    localStorage.setItem('historicoAlmoco',JSON.stringify(historico));
+    // Só atualiza a interface depois de confirmar a gravação local.
+    if(!writeHistoryRecords(historico)){
+      showToast('Não foi possível salvar o histórico neste aparelho. Tente novamente.');
+      return;
+    }
     mostrarHistorico();
     atualizarEstatisticas();
   }
 
   function salvarHistoricoJornada(entrada,saidaAlmoco,retorno,saidaFinal,dataRegistro,origem){
     if(!entrada && !saidaAlmoco && !retorno && !saidaFinal) return;
-    let historico = JSON.parse(localStorage.getItem('historicoAlmoco') || '[]');
-    const dataFinal = dataRegistro || new Date().toLocaleDateString('pt-BR');
+    let historico = readHistoryRecords();
+    const dataFinal = normalizeHistoryDate(dataRegistro || new Date().toLocaleDateString('pt-BR'));
     const schedule = getExpectedSchedule();
     const registro = {
       data:dataFinal,
@@ -1943,17 +1994,31 @@
       origem:origem || 'Senior'
     };
 
-    const idx = historico.findIndex(function(item){ return item.data === dataFinal; });
+    const idx = historico.findIndex(function(item){ return normalizeHistoryDate(item.data) === dataFinal; });
     if(idx >= 0){
-      historico[idx] = Object.assign({},historico[idx],registro);
+      const anterior = historico[idx] || {};
+      const mesclado = Object.assign({},anterior);
+      Object.keys(registro).forEach(function(chave){
+        const valor = registro[chave];
+        // Uma leitura parcial da Senior nunca apaga uma marcação real já persistida.
+        if(valor !== null && valor !== undefined && valor !== ''){
+          mesclado[chave] = valor;
+        } else if(!(chave in mesclado)){
+          mesclado[chave] = valor;
+        }
+      });
+      historico[idx] = mesclado;
       const atualizado = historico.splice(idx,1)[0];
       historico.unshift(atualizado);
     } else {
       historico.unshift(registro);
     }
 
-    historico = historico.slice(0,60);
-    localStorage.setItem('historicoAlmoco',JSON.stringify(historico));
+    // Sem limite artificial de 60 dias: preservar todo o histórico do usuário.
+    if(!writeHistoryRecords(historico)){
+      showToast('Não foi possível salvar o histórico neste aparelho. Tente novamente.');
+      return;
+    }
     mostrarHistorico();
     atualizarEstatisticas();
   }
@@ -1992,9 +2057,8 @@
   }
 
   function mostrarHistorico(){
-    let historico = [];
-    try{ historico = JSON.parse(localStorage.getItem('historicoAlmoco') || '[]'); }catch(_){ historico = []; }
-    historico = Array.isArray(historico) ? historico.map(normalizeHistoryRecord) : [];
+    let historico = readHistoryRecords();
+    historico = historico.map(normalizeHistoryRecord);
 
     const lista = document.getElementById('historyList');
     if(!lista) return;
@@ -2260,9 +2324,8 @@
   }
 
   function atualizarEstatisticas(){
-    let historico = [];
-    try{ historico = JSON.parse(localStorage.getItem('historicoAlmoco') || '[]'); }catch(_){ historico = []; }
-    historico = Array.isArray(historico) ? historico.map(normalizeHistoryRecord) : [];
+    let historico = readHistoryRecords();
+    historico = historico.map(normalizeHistoryRecord);
 
     const filtrado = historico.filter(function(item){ return statsRecordMatchesFilter(item,statsFilter); });
 
@@ -2371,7 +2434,7 @@
       ultimoRetornoMinuto = rp[1];
     }
 
-    const hist = JSON.parse(localStorage.getItem('historicoAlmoco') || '[]');
+    const hist = readHistoryRecords();
     if(hist.length && hist[0].data === hoje && hist[0].origem !== 'Senior'){
       document.getElementById('sumLunchOut').textContent = hist[0].saida || '--:--';
       // No modo automático, retorno nunca é restaurado de cálculo local.
@@ -2419,20 +2482,9 @@
 
   function clearSeniorDayData(dayKey){
     const day = dayKey || new Date().toLocaleDateString('pt-BR');
+    // Limpa apenas o cache temporário de leitura. O histórico é permanente
+    // e não pode ser apagado por uma resposta vazia/incompleta da Senior.
     localStorage.removeItem('seniorClockings:' + day);
-
-    try{
-      let history = JSON.parse(localStorage.getItem('historicoAlmoco') || '[]');
-      if(Array.isArray(history)){
-        history = history.filter(function(item){
-          return !(item && item.data === day && (item.origem === 'Senior' || !item.origem));
-        });
-        if(history.length) localStorage.setItem('historicoAlmoco',JSON.stringify(history));
-        else localStorage.removeItem('historicoAlmoco');
-      }
-    }catch(_){
-      localStorage.removeItem('historicoAlmoco');
-    }
 
     try{
       const active = JSON.parse(localStorage.getItem('almocoAtivo') || 'null');
